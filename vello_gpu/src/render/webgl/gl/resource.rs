@@ -5,12 +5,13 @@ use core::ops::Deref;
 
 use crate::{WebGlError, WebGlOperation, WebGlResourceKind, WebGlShaderStage};
 
+#[cfg(feature = "probe")]
+use web_sys::WebGlRenderbuffer;
+use web_sys::WebGlSync;
 use web_sys::{
     WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlSampler, WebGlShader,
     WebGlTexture, WebGlVertexArrayObject,
 };
-#[cfg(feature = "probe")]
-use web_sys::{WebGlRenderbuffer, WebGlSync};
 
 pub(crate) trait GlResource {
     const KIND: WebGlResourceKind;
@@ -151,7 +152,6 @@ impl GlResource for WebGlRenderbuffer {
     }
 }
 
-#[cfg(feature = "probe")]
 impl GlResource for WebGlSync {
     const KIND: WebGlResourceKind = WebGlResourceKind::Sync;
 
@@ -220,7 +220,6 @@ pub(crate) type Buffer = Resource<WebGlBuffer>;
 pub(crate) type Framebuffer = Resource<WebGlFramebuffer>;
 #[cfg(feature = "probe")]
 pub(crate) type Renderbuffer = Resource<WebGlRenderbuffer>;
-#[cfg(feature = "probe")]
 pub(crate) type SyncFence = Resource<WebGlSync>;
 pub(crate) type Program = Resource<WebGlProgram>;
 pub(crate) type VertexShader = Resource<WebGlVertexShader>;

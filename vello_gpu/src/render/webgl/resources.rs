@@ -9,6 +9,9 @@ use crate::render::webgl::passes::{
     strip::initialize_strip_vao,
 };
 use crate::render::webgl::target::{WebGlTextureTarget, create_framebuffer_for_texture};
+#[cfg(feature = "text")]
+use crate::render::webgl::upload::AtlasStaging;
+use crate::render::webgl::upload::UploadPool;
 use crate::render::webgl::{
     WebGlDataTransferOperation, WebGlError, WebGlOperation, WebGlResultExt,
 };
@@ -104,6 +107,11 @@ pub(crate) struct WebGlResources {
     pub(crate) scene_offset: (i32, i32),
     /// Scratch memory for data texture uploads.
     pub(crate) staging: Vec<u8>,
+    /// Replacements for the buffers and data textures above before each upload.
+    pub(crate) uploads: UploadPool,
+    /// Atlas uploads waiting to be copied into `atlas_textures`.
+    #[cfg(feature = "text")]
+    pub(crate) atlas_staging: AtlasStaging,
 }
 
 impl WebGlResources {
@@ -176,6 +184,18 @@ impl WebGlResources {
     ) -> Result<(), WebGlError> {
         let resource_texture_dimension_2d = self.resource_texture_dimension_2d;
 
+        if !alphas.is_empty() {
+            self.uploads
+                .replace_data_texture(gl, &mut self.alphas_texture)?;
+        }
+        if !encoded_paints.is_empty() {
+            self.uploads
+                .replace_data_texture(gl, &mut self.encoded_paints_texture)?;
+        }
+        if !filter_context.is_empty() {
+            self.uploads
+                .replace_data_texture(gl, &mut self.filter_data_texture)?;
+        }
         self.maybe_resize_alphas_tex(gl, alphas.len())?;
         self.maybe_resize_encoded_paints_tex(gl, paint_idxs)?;
         self.maybe_resize_filter_data_tex(gl, filter_context)?;
@@ -186,13 +206,17 @@ impl WebGlResources {
             render_size,
             scene_offset,
             negate_ndc,
-        );
+        )?;
 
         self.upload_alpha_texture(gl, alphas)?;
         self.upload_encoded_paints_texture(gl, encoded_paints)?;
         self.upload_filter_data_texture(gl, filter_context)?;
 
         if gradient_cache.has_changed() {
+            if !gradient_cache.is_empty() {
+                self.uploads
+                    .replace_data_texture(gl, &mut self.gradient_texture)?;
+            }
             self.maybe_resize_gradient_tex(gl, gradient_cache)?;
             self.upload_gradient_texture(gl, gradient_cache)?;
             gradient_cache.mark_synced();
@@ -215,6 +239,8 @@ impl WebGlResources {
         let size_changed = current_size != texture_size;
 
         if size_changed {
+            self.uploads
+                .replace_buffer(gl, &mut self.layer_config_buffer)?;
             upload_layer_config_buffer(
                 gl,
                 &self.layer_config_buffer,
@@ -336,7 +362,7 @@ impl WebGlResources {
         new_render_size: &RenderSize,
         scene_offset: (i32, i32),
         negate_ndc: bool,
-    ) {
+    ) -> Result<(), WebGlError> {
         // TODO: Collect all attributes that influence the config buffer into a
         // single struct and compare that, such that we cannot forget to update the
         // condition in case we add new fields in the future.
@@ -355,6 +381,8 @@ impl WebGlResources {
                 negate_ndc: u32::from(negate_ndc),
             };
 
+            self.uploads
+                .replace_buffer(gl, &mut self.view_config_buffer)?;
             gl.bind_buffer(
                 WebGl2RenderingContext::UNIFORM_BUFFER,
                 Some(&self.view_config_buffer),
@@ -369,6 +397,8 @@ impl WebGlResources {
             self.scene_offset = scene_offset;
             self.negate_ndc = negate_ndc;
         }
+
+        Ok(())
     }
 
     /// Upload alpha data to the texture.
@@ -491,7 +521,7 @@ pub(crate) fn create_texture_storage(
     Ok(texture)
 }
 
-fn create_placeholder_data_texture(
+pub(crate) fn create_placeholder_data_texture(
     gl: &WebGl2RenderingContext,
     kind: ResourceTexture,
     format: DataTextureFormat,
@@ -731,6 +761,9 @@ pub(crate) fn create_webgl_resources(
         negate_ndc: false,
         scene_offset: (0, 0),
         staging: Vec::new(),
+        uploads: UploadPool::default(),
+        #[cfg(feature = "text")]
+        atlas_staging: AtlasStaging::default(),
     };
     initialize_strip_vao(gl, &resources);
     initialize_filter_vao(gl, &resources);

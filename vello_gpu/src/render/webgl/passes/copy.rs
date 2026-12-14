@@ -18,10 +18,13 @@ pub(crate) struct CopyUniforms {
 
 impl WebGlResources {
     pub(crate) fn upload_copy_instances(
-        &self,
+        &mut self,
         gl: &WebGl2RenderingContext,
         instances: &[GpuCopyInstance],
-    ) {
+    ) -> Result<(), WebGlError> {
+        self.uploads
+            .replace_buffer(gl, &mut self.copy_instance_buffer)?;
+        gl.bind_vertex_array(Some(&self.copy_vao));
         gl.bind_buffer(
             WebGl2RenderingContext::ARRAY_BUFFER,
             Some(&self.copy_instance_buffer),
@@ -31,6 +34,9 @@ impl WebGlResources {
             bytemuck::cast_slice(instances),
             WebGl2RenderingContext::DYNAMIC_DRAW,
         );
+        // Leaves `copy_vao` bound, pointing at the new buffer.
+        initialize_packed_u32_attribs(gl, COPY_ATTRIB_COUNT, COPY_INSTANCE_STRIDE);
+        Ok(())
     }
 }
 

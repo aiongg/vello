@@ -27,7 +27,14 @@ pub(crate) struct BlendUniforms {
 }
 
 impl WebGlResources {
-    fn upload_blend_instances(&self, gl: &WebGl2RenderingContext, instances: &[GpuBlendInstance]) {
+    fn upload_blend_instances(
+        &mut self,
+        gl: &WebGl2RenderingContext,
+        instances: &[GpuBlendInstance],
+    ) -> Result<(), WebGlError> {
+        self.uploads
+            .replace_buffer(gl, &mut self.blend_instance_buffer)?;
+        gl.bind_vertex_array(Some(&self.blend_vao));
         gl.bind_buffer(
             WebGl2RenderingContext::ARRAY_BUFFER,
             Some(&self.blend_instance_buffer),
@@ -37,6 +44,9 @@ impl WebGlResources {
             bytemuck::cast_slice(instances),
             WebGl2RenderingContext::DYNAMIC_DRAW,
         );
+        // Leaves `blend_vao` bound, pointing at the new buffer.
+        initialize_packed_u32_attribs(gl, BLEND_ATTRIB_COUNT, BLEND_INSTANCE_STRIDE);
+        Ok(())
     }
 }
 
@@ -102,7 +112,7 @@ impl WebGlRendererContext<'_> {
             }
         }
         self.resources
-            .upload_blend_instances(self.gl, &self.scratch_buffers.blend_instances);
+            .upload_blend_instances(self.gl, &self.scratch_buffers.blend_instances)?;
         let instance_count = checked_instance_count(self.scratch_buffers.blend_instances.len())?;
 
         self.gl.bind_framebuffer(
@@ -158,7 +168,7 @@ impl WebGlRendererContext<'_> {
                 .map(GpuBlendInstance::copy_from_scratch),
         );
         self.resources
-            .upload_copy_instances(self.gl, &self.scratch_buffers.copy_instances);
+            .upload_copy_instances(self.gl, &self.scratch_buffers.copy_instances)?;
 
         self.gl.disable(WebGl2RenderingContext::BLEND);
         self.gl.disable(WebGl2RenderingContext::SCISSOR_TEST);

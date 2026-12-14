@@ -54,10 +54,13 @@ impl WebGlResources {
     }
 
     fn upload_filter_instances(
-        &self,
+        &mut self,
         gl: &WebGl2RenderingContext,
         instances: &[FilterInstanceData],
-    ) {
+    ) -> Result<(), WebGlError> {
+        self.uploads
+            .replace_buffer(gl, &mut self.filter_instance_buffer)?;
+        gl.bind_vertex_array(Some(&self.filter_vao));
         gl.bind_buffer(
             WebGl2RenderingContext::ARRAY_BUFFER,
             Some(&self.filter_instance_buffer),
@@ -67,6 +70,9 @@ impl WebGlResources {
             bytemuck::cast_slice(instances),
             WebGl2RenderingContext::DYNAMIC_DRAW,
         );
+        // Leaves `filter_vao` bound, pointing at the new buffer.
+        initialize_packed_u32_attribs(gl, FILTER_ATTRIB_COUNT, FILTER_INSTANCE_STRIDE);
+        Ok(())
     }
 }
 
@@ -113,7 +119,7 @@ impl WebGlRendererContext<'_> {
         bindings: FilterPassBindings,
     ) -> Result<(), WebGlError> {
         if let Some(copy_pass) = plan.copy_pass() {
-            self.resources.upload_copy_instances(self.gl, copy_pass);
+            self.resources.upload_copy_instances(self.gl, copy_pass)?;
             self.gl.disable(WebGl2RenderingContext::BLEND);
             self.gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
             self.gl.disable(WebGl2RenderingContext::DEPTH_TEST);
@@ -174,7 +180,7 @@ impl WebGlRendererContext<'_> {
     }
 
     fn do_filter_instance_pass(
-        &self,
+        &mut self,
         instances: &[FilterInstanceData],
         input: LayerTextureId,
         output: LayerTextureId,
@@ -205,7 +211,7 @@ impl WebGlRendererContext<'_> {
 
         // TODO: Filter instances ideally should be uploaded once for the whole round (or even once
         // globally), not per pass.
-        self.resources.upload_filter_instances(self.gl, instances);
+        self.resources.upload_filter_instances(self.gl, instances)?;
         self.draw_instanced_quads(checked_instance_count(instances.len())?);
 
         Ok(())

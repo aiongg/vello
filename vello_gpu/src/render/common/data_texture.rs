@@ -62,6 +62,11 @@ impl<T> DataTexture<T> {
         &self.texture
     }
 
+    #[cfg(feature = "webgl")]
+    pub(crate) fn kind(&self) -> ResourceTexture {
+        self.kind
+    }
+
     pub(crate) fn format(&self) -> DataTextureFormat {
         self.format
     }

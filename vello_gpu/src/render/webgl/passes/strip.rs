@@ -51,11 +51,13 @@ impl WebGlResources {
         gl: &WebGl2RenderingContext,
         opaque_strips: &[GpuStrip],
         alpha_strips: RangedSlice<'_, GpuStrip>,
-    ) {
+    ) -> Result<(), WebGlError> {
         if opaque_strips.is_empty() && alpha_strips.len() == 0 {
-            return;
+            return Ok(());
         }
 
+        // The strip draws point their attributes at the buffer bound here.
+        self.uploads.replace_buffer(gl, &mut self.strips_buffer)?;
         gl.bind_buffer(
             WebGl2RenderingContext::ARRAY_BUFFER,
             Some(&self.strips_buffer),
@@ -92,6 +94,8 @@ impl WebGlResources {
             );
             offset += bytes.len();
         }
+
+        Ok(())
     }
 }
 /// Get the  uniform locations for the `render_strips` program.
@@ -439,7 +443,7 @@ impl WebGlRendererContext<'_> {
         let enable_opaque = self.use_depth_buffer && target.enable_opaque();
 
         self.resources
-            .upload_strip_pair(self.gl, opaque_strips, alpha_strips);
+            .upload_strip_pair(self.gl, opaque_strips, alpha_strips)?;
         let opaque_count = checked_instance_count(opaque_count)?;
         let alpha_count = checked_instance_count(alpha_count)?;
 

@@ -31,6 +31,7 @@ mod passes;
 pub(crate) mod probe;
 mod resources;
 mod target;
+mod upload;
 
 pub use bindings::WebGlTextureBindings;
 #[cfg(feature = "probe")]
@@ -55,8 +56,6 @@ use crate::{
     target::{DrawPassTarget, RootTarget},
 };
 use alloc::vec::Vec;
-#[cfg(feature = "text")]
-use atlas::write_pixmap_to_atlas;
 #[cfg(feature = "text")]
 use glifo::PendingClearRect;
 use passes::{WebGlPrograms, WebGlRendererContext};
@@ -202,6 +201,12 @@ impl WebGlRenderer {
                 )
             },
         )?;
+        #[cfg(feature = "text")]
+        self.resources.atlas_staging.flush(
+            &self.gl,
+            &mut self.resources.uploads,
+            &self.resources.atlas_targets,
+        );
 
         let render_size = target.size(&self.gl);
         let target_init = TargetInit::Clear(ClearSettings::Viewport {
@@ -236,6 +241,8 @@ impl WebGlRenderer {
         // TODO: We should sort the rectangles once by atlas
         // page and then clear per atlas page instead of per rect.
         resources.after_render(self, clear_atlas_region)?;
+
+        self.resources.uploads.fence(&self.gl);
 
         Ok(())
     }
@@ -434,10 +441,13 @@ impl WebGlRenderer {
 
         self.resources
             .maybe_create_atlas_textures(&self.gl, image_cache.atlas_count() as u32)?;
-        write_pixmap_to_atlas(
+        let resources = &mut self.resources;
+        resources.atlas_staging.write(
             &self.gl,
+            &mut resources.uploads,
+            &resources.atlas_targets,
             pixmap,
-            &self.resources.atlas_textures[image_resource.atlas_id.as_u32() as usize],
+            image_resource.atlas_id.as_u32() as usize,
             offset,
         )
     }

@@ -85,9 +85,6 @@ pub(crate) fn initialize_packed_u32_attribs(gl: &WebGl2RenderingContext, count: 
 }
 
 /// Context for WebGL rendering operations.
-// TODO: Improve buffer management. Currently a single buffer is used per resource, which means that
-// the GPU must finish drawing before the next `upload_strip_pair` can be executed (effectively pausing
-// execution). Investigate a buffer pool or creating a new buffer per pass.
 pub(crate) struct WebGlRendererContext<'a> {
     pub(crate) programs: &'a WebGlPrograms,
     pub(crate) resources: &'a mut WebGlResources,
