@@ -24,6 +24,7 @@ use crate::{
     schedule::Schedule,
     target::{DrawPassTarget, LayerTextureId, RootTarget},
 };
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
 use vello_common::image_cache::ImageCache;
@@ -58,7 +59,7 @@ pub(crate) struct WebGlResources {
     pub(crate) external_samplers: HashMap<ExternalSampler, Sampler>,
 
     /// Config buffer for rendering strips into the root target.
-    pub(crate) view_config_buffer: Buffer,
+    pub(crate) view_config_buffer: Rc<Buffer>,
     /// Whether the depth buffer of the drawing buffer is enabled and may be used.
     pub(crate) drawing_buffer_uses_depth_buffer: bool,
     /// The target that is rendered into, or `None` for the drawing buffer.
@@ -93,7 +94,9 @@ pub(crate) struct WebGlResources {
     /// Scratch texture.
     pub(crate) scratch_texture: Option<ScratchTexture<WebGlIntermediateTexture>>,
     /// Config buffer for rendering strips into a layer texture.
-    pub(crate) layer_config_buffer: Buffer,
+    pub(crate) layer_config_buffer: Rc<Buffer>,
+    /// One uniform buffer per config value, written once when created.
+    pub(crate) config_buffers: ConfigBuffers,
     /// Layer texture pages grouped by parity.
     pub(crate) layer_textures: [Vec<WebGlIntermediateTexture>; 2],
     /// Dimensions of the rendering target.
@@ -186,7 +189,7 @@ impl WebGlResources {
             render_size,
             scene_offset,
             negate_ndc,
-        );
+        )?;
 
         self.upload_alpha_texture(gl, alphas)?;
         self.upload_encoded_paints_texture(gl, encoded_paints)?;
@@ -215,12 +218,10 @@ impl WebGlResources {
         let size_changed = current_size != texture_size;
 
         if size_changed {
-            upload_layer_config_buffer(
+            self.layer_config_buffer = self.config_buffers.get(
                 gl,
-                &self.layer_config_buffer,
-                texture_size,
-                self.resource_texture_dimension_2d,
-            );
+                &layer_config(texture_size, self.resource_texture_dimension_2d),
+            )?;
         }
 
         for (index, textures) in self.layer_textures.iter_mut().enumerate() {
@@ -336,7 +337,7 @@ impl WebGlResources {
         new_render_size: &RenderSize,
         scene_offset: (i32, i32),
         negate_ndc: bool,
-    ) {
+    ) -> Result<(), WebGlError> {
         // TODO: Collect all attributes that influence the config buffer into a
         // single struct and compare that, such that we cannot forget to update the
         // condition in case we add new fields in the future.
@@ -355,20 +356,14 @@ impl WebGlResources {
                 negate_ndc: u32::from(negate_ndc),
             };
 
-            gl.bind_buffer(
-                WebGl2RenderingContext::UNIFORM_BUFFER,
-                Some(&self.view_config_buffer),
-            );
-            gl.buffer_data_with_u8_array(
-                WebGl2RenderingContext::UNIFORM_BUFFER,
-                bytemuck::bytes_of(&config),
-                WebGl2RenderingContext::STATIC_DRAW,
-            );
+            self.view_config_buffer = self.config_buffers.get(gl, &config)?;
 
             self.render_size = *new_render_size;
             self.scene_offset = scene_offset;
             self.negate_ndc = negate_ndc;
         }
+
+        Ok(())
     }
 
     /// Upload alpha data to the texture.
@@ -534,13 +529,8 @@ pub(crate) fn create_data_texture(
     )
 }
 
-pub(crate) fn upload_layer_config_buffer(
-    gl: &WebGl2RenderingContext,
-    buffer: &Buffer,
-    size: SizeU16,
-    resource_texture_dimension_2d: u32,
-) {
-    let config = Config {
+fn layer_config(size: SizeU16, resource_texture_dimension_2d: u32) -> Config {
+    Config {
         width: u32::from(size.width()),
         height: u32::from(size.height()),
         strip_height: u32::from(Tile::HEIGHT),
@@ -550,13 +540,46 @@ pub(crate) fn upload_layer_config_buffer(
         strip_offset_y: 0,
         // Always use y-down when rendering to layer textures.
         negate_ndc: 0,
-    };
-    gl.bind_buffer(WebGl2RenderingContext::UNIFORM_BUFFER, Some(buffer));
-    gl.buffer_data_with_u8_array(
-        WebGl2RenderingContext::UNIFORM_BUFFER,
-        bytemuck::bytes_of(&config),
-        WebGl2RenderingContext::STATIC_DRAW,
-    );
+    }
+}
+
+/// Uniform buffers holding [`Config`] values, one per distinct value.
+///
+/// A config buffer is never written again after it is created. ANGLE's Vulkan backend on
+/// `PowerVR` GPUs (Chrome on Android) re-specifies a small uniform buffer that recorded draws still
+/// use by moving it to a new suballocation, and draws recorded before the update then read the
+/// other config: a whole render lands scaled into another target's size.
+#[derive(Debug, Default)]
+pub(crate) struct ConfigBuffers {
+    buffers: HashMap<[u8; size_of::<Config>()], Rc<Buffer>>,
+}
+
+impl ConfigBuffers {
+    /// Above this many distinct configs the cache starts over; buffers still bound stay alive.
+    const MAX: usize = 64;
+
+    pub(crate) fn get(
+        &mut self,
+        gl: &WebGl2RenderingContext,
+        config: &Config,
+    ) -> Result<Rc<Buffer>, WebGlError> {
+        let key: [u8; size_of::<Config>()] = bytemuck::cast(*config);
+        if let Some(buffer) = self.buffers.get(&key) {
+            return Ok(buffer.clone());
+        }
+        if self.buffers.len() >= Self::MAX {
+            self.buffers.clear();
+        }
+        let buffer = Rc::new(Buffer::new(gl)?);
+        gl.bind_buffer(WebGl2RenderingContext::UNIFORM_BUFFER, Some(&buffer));
+        gl.buffer_data_with_u8_array(
+            WebGl2RenderingContext::UNIFORM_BUFFER,
+            &key,
+            WebGl2RenderingContext::STATIC_DRAW,
+        );
+        self.buffers.insert(key, buffer.clone());
+        Ok(buffer)
+    }
 }
 
 /// Create all WebGL resources needed for rendering.
@@ -633,15 +656,14 @@ pub(crate) fn create_webgl_resources(
     let copy_instance_buffer = Buffer::new(gl)?;
 
     let strips_buffer = Buffer::new(gl)?;
-    let view_config_buffer = Buffer::new(gl)?;
+    let mut config_buffers = ConfigBuffers::default();
+    // A placeholder until the first render sets the view config.
+    let view_config_buffer = Rc::new(Buffer::new(gl)?);
     let texture_size = layer_config.min_texture_size;
-    let layer_config_buffer = Buffer::new(gl)?;
-    upload_layer_config_buffer(
+    let layer_config_buffer = config_buffers.get(
         gl,
-        &layer_config_buffer,
-        texture_size,
-        resource_texture_dimension_2d,
-    );
+        &self::layer_config(texture_size, resource_texture_dimension_2d),
+    )?;
 
     // Create and configure alpha texture.
     let alphas_texture = create_placeholder_data_texture(
@@ -723,6 +745,7 @@ pub(crate) fn create_webgl_resources(
         copy_vao,
         scratch_texture,
         layer_config_buffer,
+        config_buffers,
         layer_textures,
         render_size: RenderSize {
             width: 0,
