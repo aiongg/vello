@@ -138,6 +138,13 @@ pub use render::{
 #[cfg(feature = "webgl")]
 pub static WEBGL_VIEWPORT_PER_DRAW: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+/// When set, the WebGL2 renderer uploads alphas, encoded paints, gradients and
+/// filter data into a new texture of the same size each time, and deletes the
+/// replaced one 16 renders later. A diagnostic for drivers that misorder an
+/// upload into a texture that earlier draws sampled.
+#[cfg(feature = "webgl")]
+pub static WEBGL_RENEW_DATA_TEXTURES: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "wgpu")]
 pub use render::{
     RenderOptions, RenderTarget, RenderTargetConfig, Renderer, TextureBinding, TextureBindings,

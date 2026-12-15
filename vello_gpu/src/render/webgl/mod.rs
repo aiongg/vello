@@ -141,6 +141,17 @@ impl WebGlRenderer {
         WebGlTextureTarget::new(&self.gl, texture, depth, width, height)
     }
 
+    /// Like [`create_texture_target`](Self::create_texture_target) without a depth buffer, but
+    /// without `checkFramebufferStatus`, which waits for the GPU process. A diagnostic.
+    pub fn create_texture_target_unchecked(
+        &self,
+        texture: &WebGlTexture,
+        width: u16,
+        height: u16,
+    ) -> Result<WebGlTextureTarget, WebGlError> {
+        WebGlTextureTarget::for_atlas(&self.gl, texture, width, height)
+    }
+
     /// Reset the renderer and `resources` and free the memory they grew for earlier scenes.
     ///
     /// Unlike [`Scene::reset`](crate::Scene::reset), this is not meant to be called every

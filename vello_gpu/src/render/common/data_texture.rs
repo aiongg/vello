@@ -82,6 +82,16 @@ impl<T> DataTexture<T> {
         self.width as usize * rows as usize * self.format.bytes_per_texel() as usize
     }
 
+    /// Replace the texture with one of the same size made by `create`, and return the old one.
+    #[cfg(feature = "webgl")]
+    pub(crate) fn renew<E>(
+        &mut self,
+        create: impl FnOnce(DataTextureFormat, u32, u32) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let texture = create(self.format, self.width, self.rows.max(1))?;
+        Ok(core::mem::replace(&mut self.texture, texture))
+    }
+
     /// Grow the texture with `create` if it has no room for `len` bytes, and return whether it did.
     pub(crate) fn ensure_bytes<E: From<DataTextureTooLarge>>(
         &mut self,

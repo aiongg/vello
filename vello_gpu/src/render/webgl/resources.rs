@@ -104,7 +104,15 @@ pub(crate) struct WebGlResources {
     pub(crate) scene_offset: (i32, i32),
     /// Scratch memory for data texture uploads.
     pub(crate) staging: Vec<u8>,
+    /// `prepare` calls so far, the clock for `retired_data_textures`.
+    pub(crate) prepares: u64,
+    /// Data textures replaced under [`crate::WEBGL_RENEW_DATA_TEXTURES`], with
+    /// the `prepares` count at which each was replaced.
+    pub(crate) retired_data_textures: alloc::collections::VecDeque<(u64, Texture)>,
 }
+
+/// How many `prepare` calls a replaced data texture outlives.
+const RETIRED_DATA_TEXTURE_RENDERS: u64 = 16;
 
 impl WebGlResources {
     pub(crate) fn root_framebuffer(&self) -> Option<&WebGlFramebuffer> {
@@ -188,12 +196,39 @@ impl WebGlResources {
             negate_ndc,
         );
 
+        self.prepares += 1;
+        while self
+            .retired_data_textures
+            .front()
+            .is_some_and(|(at, _)| at + RETIRED_DATA_TEXTURE_RENDERS <= self.prepares)
+        {
+            self.retired_data_textures.pop_front();
+        }
+        let renew = crate::WEBGL_RENEW_DATA_TEXTURES.load(core::sync::atomic::Ordering::Relaxed);
+        let create = |format, width, height| create_data_texture(gl, format, width, height);
+        if renew && !alphas.is_empty() {
+            let old = self.alphas_texture.renew(create)?;
+            self.retired_data_textures.push_back((self.prepares, old));
+        }
+        if renew && !encoded_paints.is_empty() {
+            let old = self.encoded_paints_texture.renew(create)?;
+            self.retired_data_textures.push_back((self.prepares, old));
+        }
+        if renew && !filter_context.is_empty() {
+            let old = self.filter_data_texture.renew(create)?;
+            self.retired_data_textures.push_back((self.prepares, old));
+        }
+
         self.upload_alpha_texture(gl, alphas)?;
         self.upload_encoded_paints_texture(gl, encoded_paints)?;
         self.upload_filter_data_texture(gl, filter_context)?;
 
         if gradient_cache.has_changed() {
             self.maybe_resize_gradient_tex(gl, gradient_cache)?;
+            if renew && !gradient_cache.is_empty() {
+                let old = self.gradient_texture.renew(create)?;
+                self.retired_data_textures.push_back((self.prepares, old));
+            }
             self.upload_gradient_texture(gl, gradient_cache)?;
             gradient_cache.mark_synced();
         }
@@ -731,6 +766,8 @@ pub(crate) fn create_webgl_resources(
         negate_ndc: false,
         scene_offset: (0, 0),
         staging: Vec::new(),
+        prepares: 0,
+        retired_data_textures: alloc::collections::VecDeque::new(),
     };
     initialize_strip_vao(gl, &resources);
     initialize_filter_vao(gl, &resources);
