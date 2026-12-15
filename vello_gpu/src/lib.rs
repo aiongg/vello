@@ -133,6 +133,11 @@ pub use render::{
     WebGlRendererInitStatus, WebGlResourceKind, WebGlShaderInterfaceOperation,
     WebGlShaderProgramOperation, WebGlShaderStage, WebGlTextureBindings, WebGlTextureTarget,
 };
+/// When set, the WebGL2 renderer sets the viewport and scissor box again
+/// before every draw call. A diagnostic for drivers that lose that state.
+#[cfg(feature = "webgl")]
+pub static WEBGL_VIEWPORT_PER_DRAW: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "wgpu")]
 pub use render::{
     RenderOptions, RenderTarget, RenderTargetConfig, Renderer, TextureBinding, TextureBindings,

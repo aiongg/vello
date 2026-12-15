@@ -104,6 +104,9 @@ pub(crate) fn checked_instance_count(value: usize) -> Result<i32, WebGlError> {
 impl WebGlRendererContext<'_> {
     /// Draw `instance_count` quad instances using the currently bound VAO.
     fn draw_instanced_quads(&self, instance_count: i32) {
+        if crate::WEBGL_VIEWPORT_PER_DRAW.load(core::sync::atomic::Ordering::Relaxed) {
+            self.reissue_viewport_and_scissor();
+        }
         // We use `drawElementsInstanced` instead of `drawArraysInstanced` due to a bug on
         // older Chrome versions where integer vertex attributes aren't handled correctly.
         // See https://github.com/linebender/vello/pull/1819 for more information.
@@ -114,6 +117,29 @@ impl WebGlRendererContext<'_> {
             0,
             instance_count,
         );
+    }
+
+    // Sets the current viewport (and scissor box, when the scissor test is on)
+    // again, so the draw that follows does not depend on state the driver may
+    // have lost when the bound framebuffer changed.
+    fn reissue_viewport_and_scissor(&self) {
+        use wasm_bindgen::JsCast;
+        let box_of = |name: u32| {
+            self.gl
+                .get_parameter(name)
+                .ok()
+                .and_then(|v| v.dyn_into::<js_sys::Int32Array>().ok())
+                .map(|a| a.to_vec())
+                .filter(|v| v.len() == 4)
+        };
+        if let Some(v) = box_of(WebGl2RenderingContext::VIEWPORT) {
+            self.gl.viewport(v[0], v[1], v[2], v[3]);
+        }
+        if self.gl.is_enabled(WebGl2RenderingContext::SCISSOR_TEST) {
+            if let Some(v) = box_of(WebGl2RenderingContext::SCISSOR_BOX) {
+                self.gl.scissor(v[0], v[1], v[2], v[3]);
+            }
+        }
     }
 
     fn texture_size(&self) -> SizeU16 {
