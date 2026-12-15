@@ -134,10 +134,8 @@ impl UploadPool {
             let (_, resources) = self.in_flight.pop_front().unwrap();
             for resource in resources {
                 match resource {
-                    Retired::Buffer(buffer) => self.buffers.push(buffer),
-                    Retired::DataTexture(texture) => {
-                        self.data_textures[data_slot(texture.kind())].push(texture);
-                    }
+                    Retired::Buffer(buffer) => drop(buffer),
+                    Retired::DataTexture(texture) => drop(texture),
                     #[cfg(feature = "text")]
                     Retired::Staging(page) => self.staging_pages.push(page),
                 }
